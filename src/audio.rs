@@ -199,6 +199,27 @@ impl AudioManager {
         debug!("Input config: {:?}", config);
 
         let stream = match config.sample_format() {
+            SampleFormat::U8 => {
+                let channels = config.channels() as usize;
+                device.build_input_stream(
+                    &config.into(),
+                    move |data: &[u8], _: &InputCallbackInfo| {
+                        let samples: Vec<f32> =
+                            data.iter().map(|&s| s as f32 / u8::MAX as f32).collect();
+                        if channels == 1 {
+                            callback(&samples);
+                        } else {
+                            let mono_samples: Vec<f32> = samples
+                                .chunks_exact(channels)
+                                .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+                                .collect();
+                            callback(&mono_samples);
+                        }
+                    },
+                    |err| warn!("Input stream error: {}", err),
+                    None,
+                )?
+            }
             SampleFormat::I8 => {
                 let channels = config.channels() as usize;
                 device.build_input_stream(
@@ -308,6 +329,24 @@ impl AudioManager {
         let channels = config.channels() as usize;
 
         let stream = match config.sample_format() {
+            SampleFormat::U8 => {
+                let samples = samples.clone();
+                let sample_index = sample_index.clone();
+                device.build_output_stream(
+                    &config.into(),
+                    move |data: &mut [u8], _: &OutputCallbackInfo| {
+                        Self::fill_output_buffer(
+                            data,
+                            &samples,
+                            &sample_index,
+                            channels,
+                            &finished_tx,
+                        );
+                    },
+                    |err| warn!("Output stream error: {}", err),
+                    None,
+                )?
+            }
             SampleFormat::I8 => {
                 let samples = samples.clone();
                 let sample_index = sample_index.clone();
